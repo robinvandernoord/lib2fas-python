@@ -6,6 +6,8 @@ import base64
 import getpass
 import hashlib
 import logging
+import os
+import stat
 import sys
 import tempfile
 import time
@@ -34,17 +36,78 @@ keyring_logger = logging.getLogger("keyring")
 keyring_logger.setLevel(logging.ERROR)  # Set the logging level to ERROR for keyring logger
 
 
-def _decrypt(encrypted: str, passphrase: str) -> list[AnyDict]:
+# Both of these are dictated by the 2fas file format and can not be changed here.
+# 10 000 iterations is weak by today's standards, which means the strength of the user's
+# passphrase remains the security ceiling for anyone who holds the .2fas file itself.
+KEY_LENGTH = 32
+KDF_ITERATIONS = 10_000
+
+
+def split_encrypted(encrypted: str) -> tuple[bytes, bytes, bytes]:
+    """
+    Split a 'servicesEncrypted' string into its (ciphertext, pbkdf2_salt, nonce) parts.
+
+    Raises:
+        ValueError: if the string does not have the expected three colon-separated parts.
+    """
+    parts = encrypted.split(":")
+    if len(parts) != 3:
+        raise ValueError("Unexpected 'servicesEncrypted' structure; expected three colon-separated parts.")
+
+    credentials_enc, pbkdf2_salt, nonce = (base64.b64decode(_) for _ in parts)
+    return credentials_enc, pbkdf2_salt, nonce
+
+
+def extract_salt(encrypted: str) -> bytes:
+    """
+    Get just the PBKDF2 salt out of a 'servicesEncrypted' string.
+
+    The salt is stable for as long as the user does not re-export their vault,
+    which makes it a useful identifier for a specific .2fas file: it survives renames
+    and moves, and it changes when the vault is replaced.
+    """
+    return split_encrypted(encrypted)[1]
+
+
+def derive_key(passphrase: str, salt: bytes) -> bytes:
+    """
+    Turn a passphrase plus the file's own salt into the 32-byte AES key for that file.
+    """
+    kdf = PBKDF2HMAC(algorithm=SHA256(), length=KEY_LENGTH, salt=salt, iterations=KDF_ITERATIONS)
+    return kdf.derive(passphrase.encode())
+
+
+def _decrypt_with_key(encrypted: str, key: bytes) -> list[AnyDict]:
     # thanks https://github.com/wodny/decrypt-2fas-backup/blob/master/decrypt-2fas-backup.py
-    credentials_enc, pbkdf2_salt, nonce = map(base64.b64decode, encrypted.split(":"))
-    kdf = PBKDF2HMAC(algorithm=SHA256(), length=32, salt=pbkdf2_salt, iterations=10000)
-    key = kdf.derive(passphrase.encode())
+    credentials_enc, _, nonce = split_encrypted(encrypted)
     aesgcm = AESGCM(key)
     credentials_dec = aesgcm.decrypt(nonce, credentials_enc, None)
     dec = pyjson5.loads(credentials_dec.decode())  # type: list[AnyDict]
     if not isinstance(dec, list):  # pragma: no cover
         raise TypeError("Unexpected data structure in input file.")
     return dec
+
+
+def _decrypt(encrypted: str, passphrase: str) -> list[AnyDict]:
+    return _decrypt_with_key(encrypted, derive_key(passphrase, extract_salt(encrypted)))
+
+
+def decrypt_with_key(encrypted: str, key: bytes) -> list[TwoFactorAuthDetails]:
+    """
+    Decrypt the 'servicesEncrypted' block with an already derived key.
+
+    Use this when the key comes from somewhere other than a freshly typed passphrase,
+    e.g. from a cache or from a hardware token (see UnlockerProtocol).
+
+    Raises:
+        PermissionError: if the key does not fit the file.
+    """
+    try:
+        dicts = _decrypt_with_key(encrypted, key)
+        return into_class(dicts, TwoFactorAuthDetails)
+    except cryptography.exceptions.InvalidTag as e:
+        # wrong key (usually: wrong passphrase)!
+        raise PermissionError("Invalid passphrase for file.") from e
 
 
 def decrypt(encrypted: str, passphrase: str) -> list[TwoFactorAuthDetails]:
@@ -54,12 +117,7 @@ def decrypt(encrypted: str, passphrase: str) -> list[TwoFactorAuthDetails]:
     Raises:
         PermissionError
     """
-    try:
-        dicts = _decrypt(encrypted, passphrase)
-        return into_class(dicts, TwoFactorAuthDetails)
-    except cryptography.exceptions.InvalidTag as e:
-        # wrong passphrase!
-        raise PermissionError("Invalid passphrase for file.") from e
+    return decrypt_with_key(encrypted, derive_key(passphrase, extract_salt(encrypted)))
 
 
 def hash_string(data: Any) -> str:
@@ -72,6 +130,42 @@ def hash_string(data: Any) -> str:
 
 
 PREFIX = "2fas:"
+
+
+class UnlockerProtocol(typing.Protocol):
+    """
+    Supplies the 32-byte AES key needed to decrypt a specific .2fas file.
+
+    This is the seam `load_services` uses to stay agnostic about *how* a vault gets
+    unlocked. The bundled implementation asks for a passphrase (PassphraseUnlocker),
+    but a caller can inject anything: a hardware token, an agent, a test double.
+
+    Implementations decide for themselves whether and where they cache a key; the
+    `salt` argument is stable per vault (see `extract_salt`) and is therefore a
+    convenient cache identifier.
+    """
+
+    def unlock(self, filename: str, salt: bytes) -> Optional[bytes]:
+        """
+        Return the derived key for a file, or None if the user gave up.
+
+        Args:
+            filename: the .2fas file being opened, for display and cache purposes.
+            salt: the PBKDF2 salt embedded in that file.
+        """
+
+    def invalidate(self, filename: str, salt: bytes) -> None:
+        """
+        Forget whatever `unlock` returned, because it did not decrypt the file.
+        """
+
+    def cleanup(self) -> int:
+        """
+        Drop state left behind by earlier sessions.
+
+        Returns:
+            the number of removed items, or -1 if this unlocker can not tell.
+        """
 
 
 class KeyringManagerProtocol(typing.Protocol):
@@ -142,17 +236,103 @@ class DummyKeyringManager(KeyringManagerProtocol):
         return -1
 
 
+def _getuid() -> int:
+    # os.getuid does not exist on Windows:
+    getuid = getattr(os, "getuid", None)
+    return int(getuid()) if getuid else 0
+
+
+def session_file_path() -> Path:
+    """
+    Pick a location for the session marker file that other users can not tamper with.
+
+    $XDG_RUNTIME_DIR is per-user and 0700, so it is the right home for this. The
+    fallback is the shared temp directory, where the filename includes the uid so that
+    another user on a multi-user host can not squat the path we are about to write to.
+    See `_write_session` for the rest of that defence.
+    """
+    if runtime_dir := os.environ.get("XDG_RUNTIME_DIR"):
+        candidate = Path(runtime_dir)
+        if candidate.is_dir():
+            return candidate / "2fas-session"
+
+    return Path(tempfile.gettempdir()) / f".2fas-{_getuid()}"
+
+
+def _is_own_regular_file(path: Path) -> bool:
+    """
+    True if the path is a regular file (not a symlink) belonging to the current user.
+    """
+    try:
+        info = os.lstat(path)
+    except OSError:  # pragma: no cover
+        return False
+
+    return stat.S_ISREG(info.st_mode) and info.st_uid == _getuid()
+
+
+def _read_session(path: Path) -> str:
+    """
+    Read the session marker, refusing to follow a symlink somebody else planted.
+    """
+    try:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return ""
+
+    try:
+        with os.fdopen(descriptor, encoding="utf-8") as f:
+            return f.read()
+    except OSError:  # pragma: no cover
+        return ""
+
+
+def _write_session(path: Path, contents: str) -> None:
+    """
+    Create the session marker with mode 0600, without ever writing through a symlink.
+
+    O_CREAT|O_EXCL|O_NOFOLLOW means we either create the file ourselves or fail; we
+    only retry after removing a file that is demonstrably our own (see
+    `_is_own_regular_file`), so a path squatted by another user is left alone instead
+    of being written through.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+
+    for attempt in (1, 2):
+        try:
+            descriptor = os.open(path, flags, 0o600)
+        except FileExistsError:
+            if attempt == 2 or not _is_own_regular_file(path):
+                # not ours to replace: carry on with an in-memory-only session name.
+                return
+            path.unlink(missing_ok=True)  # our own stale/corrupt marker
+            continue
+        except OSError as e:  # pragma: no cover
+            warnings.warn(f"Could not store the 2fas session marker: {e}", category=RuntimeWarning)
+            return
+
+        with os.fdopen(descriptor, "w", encoding="utf-8") as f:
+            f.write(contents)
+        return
+
+
 class KeyringManager(KeyringManagerProtocol):
     """
     Makes working with the keyring a bit easier.
 
-    Stores passphrases for encrypted .2fas files in the keyring.
-    When the user logs out, the keyring item is invalidated and the user is asked for the passphrase again.
-    While the user stays logged in, the passphrase is then 'remembered'.
+    Stores passphrases for encrypted .2fas files in the login keyring, under a service
+    name that is regenerated once per OS session (that name lives in `tmp_file`). After
+    a reboot the old service name is gone, so `cleanup_keyring()` can drop the stale
+    items and the user is prompted for their passphrase again. While the user stays
+    logged in, the passphrase is 'remembered'.
+
+    Note that this is a garbage-collection mechanism and not an access-control one: on
+    an unlocked login keyring any process running as this user can read these items,
+    whatever service name they are filed under.
     """
 
     appname: str = ""
-    tmp_file = Path(tempfile.gettempdir()) / ".2fas"
+    tmp_file = session_file_path()
 
     def __init__(self) -> None:
         """
@@ -183,14 +363,14 @@ class KeyringManager(KeyringManagerProtocol):
         tmp_file = self.tmp_file
         # APPNAME is session specific but with global prefix for easy clean up
 
-        if tmp_file.exists() and (session := tmp_file.read_text()) and session.startswith(PREFIX):
+        if (session := _read_session(tmp_file)) and session.startswith(PREFIX):
             # existing session
             self.appname = session
         else:
             # new session!
             session = hash_string((time.time()))  # random enough for this purpose
             self.appname = f"{PREFIX}{session}"
-            tmp_file.write_text(self.appname)
+            _write_session(tmp_file, self.appname)
 
     @classmethod
     def _retrieve_credentials(cls, filename: str, appname: str) -> Optional[str]:
@@ -280,3 +460,53 @@ class KeyringManager(KeyringManagerProtocol):
 
 
 keyring_manager = KeyringManager.or_dummy()
+
+
+class PassphraseUnlocker(UnlockerProtocol):
+    """
+    Unlocker that asks the user for a passphrase and derives the key from it.
+
+    This is the historical behaviour of `load_services`: the passphrase itself is
+    handed to a KeyringManagerProtocol, which decides whether to remember it.
+    """
+
+    manager: KeyringManagerProtocol
+
+    def __init__(self, manager: KeyringManagerProtocol = None) -> None:
+        """
+        Args:
+            manager: where to store/look up passphrases; defaults to the global keyring manager.
+        """
+        self.manager = manager if manager is not None else keyring_manager
+
+    def unlock(self, filename: str, salt: bytes) -> Optional[bytes]:
+        """
+        Get the passphrase (from the keyring or from the user) and derive the file's key.
+        """
+        passphrase = self.manager.retrieve_credentials(filename)
+        if not passphrase:
+            passphrase = self.manager.save_credentials(filename)
+
+        if passphrase is None:  # pragma: no cover
+            return None
+
+        return derive_key(passphrase, salt)
+
+    def invalidate(self, filename: str, salt: bytes) -> None:  # noqa: ARG002 - salt unused, part of the protocol
+        """
+        Drop the stored passphrase, since it turned out not to decrypt the file.
+        """
+        self.manager.delete_credentials(filename)
+
+    def cleanup(self) -> int:
+        """
+        Remove keyring items from previous OS sessions.
+        """
+        return self.manager.cleanup_keyring()
+
+
+def default_unlocker() -> UnlockerProtocol:
+    """
+    The unlocker `load_services` uses when the caller does not provide one.
+    """
+    return PassphraseUnlocker()

@@ -41,9 +41,61 @@ for label, services in github.items():
 
 The `passphrase` option of `load_services` is optional.
 If you don't provide a password, but your file is encrypted, you will be prompted for the passphrase.
-If possible, this will be safely stored in the keychain manager of your OS* until the next reboot.
+If possible, this will be stored in the keychain manager of your OS* until the next reboot.
 
 * Note: only the "Secret Storage" keychain backend on Ubuntu Linux has been tested.
+
+Storing the passphrase in the login keyring is a way to forget it on reboot, not a way to protect it:
+while your login keyring is unlocked, any process running as you can read those items.
+
+### Unlocking with a key instead of a passphrase
+
+A `.2fas` file is encrypted with AES-GCM under a key that PBKDF2 derives from your passphrase and a
+salt stored inside the file itself. You can work with that key directly, which is useful if you want
+to cache the key rather than the passphrase, or unlock the vault from something other than a prompt:
+
+```python
+import json
+
+import lib2fas
+
+with open("/path/to/file.2fas") as f:
+    encrypted_block = json.load(f)["servicesEncrypted"]
+
+salt = lib2fas.extract_salt(encrypted_block)  # the PBKDF2 salt embedded in the file
+key = lib2fas.derive_key("my passphrase", salt)  # 32 bytes
+
+services = lib2fas.load_services("/path/to/file.2fas", key=key)
+```
+
+The salt is stable until the vault is re-exported, so `sha256(salt)` makes a good identifier for a
+specific vault: it survives renames and moves, and it changes when the vault is replaced.
+
+For interactive unlocking you can inject your own `UnlockerProtocol` instead, which lets the caller
+decide where a key comes from and how long it is cached:
+
+```python
+import lib2fas
+
+
+class MyUnlocker(lib2fas.UnlockerProtocol):
+    def unlock(self, filename: str, salt: bytes) -> bytes | None:
+        return lib2fas.derive_key(ask_the_user_somehow(), salt)
+
+    def invalidate(self, filename: str, salt: bytes) -> None:
+        ...  # called when the key did not decrypt the file
+
+    def cleanup(self) -> int:
+        return -1  # number of stale items removed, or -1 if unknown
+
+
+services = lib2fas.load_services("/path/to/file.2fas", unlocker=MyUnlocker())
+```
+
+`load_services` retries via `unlock()` until it succeeds, until `_max_retries` is exhausted, or until
+`unlock()` returns `None` (in which case `load_services` returns `None` too).
+The default unlocker is `lib2fas.PassphraseUnlocker`, which reproduces the keyring behaviour described
+above.
 
 ## License
 
