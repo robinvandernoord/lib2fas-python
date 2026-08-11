@@ -102,9 +102,9 @@ def test_load_services_unlocker_gives_up():
     assert load_services(FILENAME, unlocker=FakeUnlocker()) is None
 
 
-def test_load_services_unlocker_respects_max_retries():
+def test_load_services_unlocker_respectsmax_retries():
     with pytest.raises(PermissionError):
-        load_services(FILENAME, _max_retries=1, unlocker=FakeUnlocker(bytes(KEY_LENGTH), bytes(KEY_LENGTH)))
+        load_services(FILENAME, max_retries=1, unlocker=FakeUnlocker(bytes(KEY_LENGTH), bytes(KEY_LENGTH)))
 
 
 def test_session_file_prefers_xdg_runtime_dir(tmp_path, monkeypatch):

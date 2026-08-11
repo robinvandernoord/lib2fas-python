@@ -41,19 +41,19 @@ def getpass_empty(monkeypatch):
 
 
 def test_file_missing():
-    assert load_services("/tmp/fake_file_for_test_file_missing.2fas", _max_retries=1) is None
+    assert load_services("/tmp/fake_file_for_test_file_missing.2fas", max_retries=1) is None
 
 
 def test_wrong_pass(getpass_wrong):
     with pytest.raises(PermissionError):
-        assert not load_services(FILENAME, _max_retries=1)
+        assert not load_services(FILENAME, max_retries=1)
 
 
 def test_pass_noninteractive(getpass_wrong):
     with pytest.raises(PermissionError):
-        assert not load_services(FILENAME, _max_retries=1, passphrase="")
+        assert not load_services(FILENAME, max_retries=1, passphrase="")
 
-    services = load_services(FILENAME, _max_retries=1, passphrase=PASSWORD)
+    services = load_services(FILENAME, max_retries=1, passphrase=PASSWORD)
     assert services
 
 
@@ -64,7 +64,7 @@ def test_right_pass(getpass_correct):
 
 def test_from_keyring(getpass_empty):
     # note: `test_right_pass` MUST be executed right before!
-    services = load_services(FILENAME, _max_retries=1)
+    services = load_services(FILENAME, max_retries=1)
     assert services
 
 

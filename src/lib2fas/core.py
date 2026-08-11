@@ -168,7 +168,7 @@ def new_auth_storage(
 
 def load_services(
     filename: str | Path,
-    _max_retries: int = 0,
+    max_retries: int = 0,
     passphrase: Optional[str] = None,
     key: Optional[bytes] = None,
     unlocker: Optional[UnlockerProtocol] = None,
@@ -179,10 +179,10 @@ def load_services(
 
      Args:
          filename: Path to a .2fas file
-         _max_retries: number of failed interactive unlocks to tolerate before raising on
+         max_retries: number of failed interactive unlocks to tolerate before raising on
             the next failure (default = 0, unlimited).
          passphrase: passphrase for the supplied 2fas file; omit to query the user.
-            Note: when using the passphrase option, _max_retries is ignored and the keyring is not used.
+            Note: when using the passphrase option, max_retries is ignored and the keyring is not used.
          key: the already derived 32-byte AES key for this file, as an alternative to `passphrase`.
             Note: same caveat as `passphrase`; no retries and no keyring.
             See `lib2fas.derive_key` and `lib2fas.extract_salt` to produce one.
@@ -196,7 +196,7 @@ def load_services(
 
     Raises:
          PermissionError: if the supplied passphrase or key cannot decrypt the file, or
-            the interactive unlocker exceeds _max_retries.
+            the interactive unlocker exceeds max_retries.
     """
     filepath = Path(filename).expanduser()
 
@@ -245,5 +245,5 @@ def load_services(
                 print(e, file=sys.stderr)
                 unlocker.invalidate(str(filename), salt)
 
-                if _max_retries and retries > _max_retries:
+                if max_retries and retries > max_retries:
                     raise e
