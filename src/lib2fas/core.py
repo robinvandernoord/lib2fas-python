@@ -10,7 +10,7 @@ from typing import Optional
 
 import pyjson5
 
-from ._security import decrypt, keyring_manager
+from ._security import UnlockerProtocol, decrypt_with_key, default_unlocker, derive_key, extract_salt
 from ._types import TwoFactorAuthDetails, into_class
 from .utils import flatten, fuzzy_match
 
@@ -25,7 +25,7 @@ class TwoFactorStorage(typing.Generic[T_TwoFactorAuthDetails]):
     _multidict: defaultdict[str, list[T_TwoFactorAuthDetails]]
     count: int
 
-    def __init__(self, _klass: typing.Type[T_TwoFactorAuthDetails] = None) -> None:
+    def __init__(self, _klass: type[T_TwoFactorAuthDetails] | None = None) -> None:
         """
         Create a new instance, usually done by `new_auth_storage()`.
 
@@ -152,7 +152,9 @@ class TwoFactorStorage(typing.Generic[T_TwoFactorAuthDetails]):
         return f"<TwoFactorStorage with {len(self._multidict)} keys and {self.count} entries>"
 
 
-def new_auth_storage(initial_items: list[T_TwoFactorAuthDetails] = None) -> TwoFactorStorage[T_TwoFactorAuthDetails]:
+def new_auth_storage(
+    initial_items: list[T_TwoFactorAuthDetails] | None = None,
+) -> TwoFactorStorage[T_TwoFactorAuthDetails]:
     """
     Create an instance of TwoFactorStorage and maybe load some items into it.
     """
@@ -165,7 +167,11 @@ def new_auth_storage(initial_items: list[T_TwoFactorAuthDetails] = None) -> TwoF
 
 
 def load_services(
-    filename: str | Path, _max_retries: int = 0, passphrase: Optional[str] = None
+    filename: str | Path,
+    _max_retries: int = 0,
+    passphrase: Optional[str] = None,
+    key: Optional[bytes] = None,
+    unlocker: Optional[UnlockerProtocol] = None,
 ) -> TwoFactorStorage[TwoFactorAuthDetails] | None:
     """
     Given a 2fas file, try to decrypt it (via stored password in keyring or by querying user) \
@@ -173,15 +179,24 @@ def load_services(
 
      Args:
          filename: Path to a .2fas file
-         _max_retries: how many password guesses are allowed? (default = unlimited)
-         passphrase: password for the supplied 2fas file; leave empty to query the user.
+         _max_retries: number of failed interactive unlocks to tolerate before raising on
+            the next failure (default = 0, unlimited).
+         passphrase: passphrase for the supplied 2fas file; omit to query the user.
             Note: when using the passphrase option, _max_retries is ignored and the keyring is not used.
+         key: the already derived 32-byte AES key for this file, as an alternative to `passphrase`.
+            Note: same caveat as `passphrase`; no retries and no keyring.
+            See `lib2fas.derive_key` and `lib2fas.extract_salt` to produce one.
+         unlocker: object that supplies the key interactively, see `lib2fas.UnlockerProtocol`.
+            Defaults to asking for a passphrase and storing it in the keyring.
+            Ignored when `passphrase` or `key` is given.
 
     Returns:
-        A TwoFactorStorage instance, or None if e.g. the requested .2fas file does not exist.
+        A TwoFactorStorage instance, or None if e.g. the requested .2fas file does not exist \
+            or the user aborted the unlock.
 
     Raises:
-         PermissionError on invalid password.
+         PermissionError: if the supplied passphrase or key cannot decrypt the file, or
+            the interactive unlocker exceeds _max_retries.
     """
     filepath = Path(filename).expanduser()
 
@@ -200,30 +215,35 @@ def load_services(
         return storage
 
     encrypted = data["servicesEncrypted"]
+    salt = extract_salt(encrypted)
 
-    if passphrase is not None:
+    if key is None and passphrase is not None:
+        key = derive_key(passphrase, salt)
+
+    if key is not None:
         # could raise PermissionError
-        entries = decrypt(encrypted, passphrase)
+        entries = decrypt_with_key(encrypted, key)
         storage.add(entries)
         return storage
     else:
+        # note: str(filename) and not str(filepath), so that existing keyring entries
+        # (which are keyed on whatever the caller passed in) keep working.
+        unlocker = unlocker or default_unlocker()
+
         retries = 0
         while True:
-            # fmt: off
-            password = (
-                keyring_manager.retrieve_credentials(str(filename))
-                or keyring_manager.save_credentials(str(filename))
-            )
-            # fmt: on
+            if (derived := unlocker.unlock(str(filename), salt)) is None:  # pragma: no cover
+                # user gave up
+                return None
 
             try:
-                entries = decrypt(encrypted, password)
+                entries = decrypt_with_key(encrypted, derived)
                 storage.add(entries)
                 return storage
             except PermissionError as e:
                 retries += 1  # only really useful for pytest
                 print(e, file=sys.stderr)
-                keyring_manager.delete_credentials(str(filename))
+                unlocker.invalidate(str(filename), salt)
 
                 if _max_retries and retries > _max_retries:
                     raise e
