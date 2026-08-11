@@ -2,6 +2,17 @@
 
 <!--next-version-placeholder-->
 
+## v1.0.0 (2026-08-11)
+
+### Feature
+* **unlock:** add key-based and pluggable vault unlocking
+
+### Breaking Change
+* **core:** rename load_services parameter from _max_retries to max_retries
+
+### Documentation
+* **readme:** document vault unlocking strategies and keyring behavior
+
 ## v0.1.10 (2025-10-21)
 
 ### Documentation

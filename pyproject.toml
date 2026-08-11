@@ -31,7 +31,7 @@ dependencies = [
     "rapidfuzz",
     "pyjson5",
 ]
-version = "0.1.10"
+version = "1.0.0"
 
 [template.plugins.default]
 src-layout = true
