@@ -120,7 +120,10 @@ exclude = ["venv", ".bak"]
 [tool.ruff]
 target-version = "py314"
 line-length = 120
-extend-exclude = ["*.bak/", "venv*/"]
+extend-exclude = ["*.bak/", "venv*/", "tests/"]
+
+[tool.ty.src]
+include = ["src"]
 
 [tool.ruff.lint]
 select = [
