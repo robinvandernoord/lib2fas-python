@@ -4,7 +4,6 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lib2fas"
-dynamic = ["version"]
 description = 'Unofficial implementation of 2fas for Python (as a library)'
 readme = "README.md"
 requires-python = ">=3.11"
@@ -32,6 +31,7 @@ dependencies = [
     "rapidfuzz",
     "pyjson5",
 ]
+version = "0.1.10"
 
 [template.plugins.default]
 src-layout = true
@@ -42,7 +42,6 @@ src-layout = true
 [project.optional-dependencies]
 dev = [
     "hatch",
-    "python-semantic-release<8",
     "su6[all]",
     "pytest-mypy-testing",
     "edwh",
@@ -54,21 +53,54 @@ Documentation = "https://github.com/robinvandernoord/lib2fas-python#readme"
 Issues = "https://github.com/robinvandernoord/lib2fas-python/issues"
 Source = "https://github.com/robinvandernoord/lib2fas-python"
 
-[tool.hatch.version]
-path = "src/lib2fas/__about__.py"
-
 [tool.hatch.build.targets.wheel]
 packages = ["src/lib2fas"]
 
-[tool.semantic_release]
-branch = "master"
-version_variable = "src/lib2fas/__about__.py:__version__"
-change_log = "CHANGELOG.md"
-upload_to_repository = false
-upload_to_release = false
-build_command = "hatch build"
+[tool.vommit]
+allow_breaking_bang = true
+allow_breaking_footer = true
+prerelease_token = "beta"
+confirm = true
 
-### required in every su6 pyproject: ###
+[tool.vommit.git]
+enabled = true
+origin = "origin"
+branch = "master"
+on_wrong_branch = "error"
+tag_format = "v{version}"
+commit_format = "{version}"
+
+[tool.vommit.changelog]
+enabled = true
+file = "CHANGELOG.md"
+include_prereleases = false
+placeholder = "<!--next-version-placeholder-->"
+placeholder_regex = "<auto>"
+entry_title_format = "## v{version} ({date:%Y-%m-%d})"
+
+[tool.vommit.changelog.levels]
+feat = "Feature{s}"
+fix = "Fix{es}"
+break = "Breaking Change{s}"
+docs = "Documentation"
+perf = "Performance"
+
+[tool.vommit.pypi]
+enabled = true
+use_keyring = true
+
+[tool.vommit.commands]
+clean = "rm -rf ./dist"
+build = "hatch build"
+publish = "uv publish"
+post_publish = ""
+
+[tool.vommit.version_bump_map]
+break = "major"
+feat = "minor"
+fix = "patch"
+perf = "patch"
+
 [tool.su6]
 # every checker:
 directory = "src"

@@ -2,4 +2,6 @@
 This file stores the module version.
 """
 
-__version__ = "0.1.10"
+from importlib.metadata import version
+
+__version__ = version("lib2fas")
