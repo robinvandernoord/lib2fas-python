@@ -213,10 +213,10 @@ def load_services(
     encrypted = data["servicesEncrypted"]
     salt = extract_salt(encrypted)
 
-    if key is not None or passphrase is not None:
-        if key is None:
-            key = derive_key(typing.cast(str, passphrase), salt)
+    if key is None and passphrase is not None:
+        key = derive_key(passphrase, salt)
 
+    if key is not None:
         # could raise PermissionError
         entries = decrypt_with_key(encrypted, key)
         storage.add(entries)
@@ -224,7 +224,7 @@ def load_services(
     else:
         # note: str(filename) and not str(filepath), so that existing keyring entries
         # (which are keyed on whatever the caller passed in) keep working.
-        unlocker = unlocker if unlocker is not None else default_unlocker()
+        unlocker = unlocker or default_unlocker()
 
         retries = 0
         while True:

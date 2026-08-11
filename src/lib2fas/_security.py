@@ -37,8 +37,6 @@ keyring_logger.setLevel(logging.ERROR)  # Set the logging level to ERROR for key
 
 
 # Both of these are dictated by the 2fas file format and can not be changed here.
-# 10 000 iterations is weak by today's standards, which means the strength of the user's
-# passphrase remains the security ceiling for anyone who holds the .2fas file itself.
 KEY_LENGTH = 32
 KDF_ITERATIONS = 10_000
 
@@ -237,7 +235,7 @@ class DummyKeyringManager(KeyringManagerProtocol):
 
 
 def _getuid() -> int:
-    # os.getuid does not exist on Windows:
+    # os.getuid does not exist on all platforms:
     getuid = getattr(os, "getuid", None)
     return int(getuid()) if getuid else 0
 
@@ -477,7 +475,7 @@ class PassphraseUnlocker(UnlockerProtocol):
         Args:
             manager: where to store/look up passphrases; defaults to the global keyring manager.
         """
-        self.manager = manager if manager is not None else keyring_manager
+        self.manager = manager or keyring_manager
 
     def unlock(self, filename: str, salt: bytes) -> Optional[bytes]:
         """
