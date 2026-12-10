@@ -1,0 +1,58 @@
+name: checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: ruff + ty
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # setup-uv publishes no floating major tag (no `v10`), so this is an exact release
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run ty check
+
+  test:
+    name: pytest (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+        experimental: [false]
+        include:
+          # newest Python: reported, but not allowed to block a merge
+          - python-version: "3.15"
+            experimental: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: uv sync
+      - name: install a throwaway keyring
+        # the tests store and clean up passphrases in a real Secret Service keyring
+        run: sudo apt-get update && sudo apt-get install -y gnome-keyring
+      - name: pytest (inside a private D-Bus session with an unlocked keyring)
+        run: |
+          dbus-run-session -- sh -c '
+            printf "ci-only" | gnome-keyring-daemon --unlock --components=secrets
+            uv run pytest
+          '
