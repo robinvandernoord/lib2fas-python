@@ -1,12 +1,12 @@
 [build-system]
-requires = ["uv_build>=0.13.9,<0.14"]
+requires = ["uv_build>=0.12.4,<0.13"]
 build-backend = "uv_build"
 
 [project]
 name = "lib2fas"
 description = 'Unofficial implementation of 2fas for Python (as a library)'
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = []
@@ -16,7 +16,6 @@ authors = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Programming Language :: Python",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -55,6 +54,7 @@ dev = [
     "pytest",
     "ruff",
     "ty",
+    "vommit>=0.10,<1",
 ]
 
 [project.urls]
@@ -156,7 +156,7 @@ strict = true
 exclude = ["venv", ".bak"]
 
 [tool.ruff]
-target-version = "py314"
+target-version = "py312"
 line-length = 120
 extend-exclude = ["*.bak/", "venv*/", "tests/"]
 

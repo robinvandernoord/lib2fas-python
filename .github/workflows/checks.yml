@@ -22,7 +22,7 @@ jobs:
       # setup-uv publishes no floating major tag (no `v10`), so this is an exact release
       - uses: astral-sh/setup-uv@v10.4.2
         with:
-          python-version: "3.11"
+          python-version: "3.12"
       - run: uv sync
       - run: uv run ruff check
       - run: uv run ruff format --check
@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.12", "3.13", "3.14"]
         experimental: [false]
         include:
           # newest Python: reported, but not allowed to block a merge
