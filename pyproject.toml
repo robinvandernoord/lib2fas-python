@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["uv_build>=0.13.9,<0.14"]
+build-backend = "uv_build"
 
 [project]
 name = "lib2fas"
@@ -8,6 +8,7 @@ description = 'Unofficial implementation of 2fas for Python (as a library)'
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
+license-files = ["LICENSE"]
 keywords = []
 authors = [
     { name = "Robin van der Noord", email = "robinvandernoord@gmail.com" },
@@ -48,13 +49,18 @@ dev = [
 ]
 
 
+[dependency-groups]
+# what CI (.github/workflows/checks.yml) and `uv sync` install
+dev = [
+    "pytest",
+    "ruff",
+    "ty",
+]
+
 [project.urls]
 Documentation = "https://github.com/robinvandernoord/lib2fas-python#readme"
 Issues = "https://github.com/robinvandernoord/lib2fas-python/issues"
 Source = "https://github.com/robinvandernoord/lib2fas-python"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/lib2fas"]
 
 [tool.vommit]
 allow_breaking_bang = true
@@ -91,7 +97,7 @@ use_keyring = true
 
 [tool.vommit.commands]
 clean = "rm -rf ./dist"
-build = "hatch build"
+build = "uv build"
 publish = "uv publish"
 post_publish = ""
 
