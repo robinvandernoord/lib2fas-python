@@ -19,7 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv publishes no floating major tag (no `v10`), so this is an exact release
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.11"
       - run: uv sync
@@ -42,7 +43,7 @@ jobs:
             experimental: true
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
       - run: uv sync
